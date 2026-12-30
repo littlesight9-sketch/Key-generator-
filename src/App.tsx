@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'motion/react';
-import { Check, Copy, Download, KeyRound, PlusCircle, X } from 'lucide-react';
+import { PlusCircle } from 'lucide-react';
 import type {
   ActivityLogItem,
   AppView,
@@ -22,6 +22,7 @@ import {
   savePlatformState,
 } from './lib/licenseEngine';
 import { CustomSelect } from './components/CustomSelect';
+import { GeneratedKeysModal } from './components/GeneratedKeysModal';
 import {
   BoltGlyph,
   CodeBracketsGlyph,
@@ -42,7 +43,7 @@ import {
   SettingsView,
   WalletView,
 } from './components/SecondaryViews';
-import { Button, Field, Surface } from './components/ui';
+import { Field, Surface } from './components/ui';
 
 const THEME_STORAGE_KEY = 'license_premium_theme_v1';
 
@@ -76,9 +77,9 @@ export default function App() {
 
   // Newly generated keys from the most recent submission
   const [recentBatch, setRecentBatch] = useState<LicenseKeyRecord[]>([]);
+  const [keysModalOpen, setKeysModalOpen] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string>('');
   const [errorNotice, setErrorNotice] = useState<string>('');
-  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -219,6 +220,7 @@ export default function App() {
     }));
 
     setRecentBatch(generated);
+    setKeysModalOpen(true);
     setStatusNotice(
       `Generated ${safeQty} ${safeQty === 1 ? 'key' : 'keys'} (${formatUsdFromCents(
         totalCost
@@ -568,112 +570,6 @@ export default function App() {
                   </div>
                 )}
               </form>
-
-              {/* Output Panel shown after generating keys */}
-              {recentBatch.length > 0 && (
-                <div className="border-t border-border px-4 py-4 sm:px-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="text-xs font-medium text-subtle"
-                    >
-                      {statusNotice ||
-                        `Generated ${recentBatch.length} ${
-                          recentBatch.length === 1 ? 'key' : 'keys'
-                        }`}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void copyToClipboard(
-                            recentBatch.map((k) => k.key).join('\n'),
-                            `${recentBatch.length} ${
-                              recentBatch.length === 1 ? 'key' : 'keys'
-                            }`
-                          )
-                        }
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-well-border bg-well px-2.5 text-xs font-medium text-foreground hover:border-primary/50 cursor-pointer whitespace-nowrap"
-                      >
-                        <Copy className="h-3.5 w-3.5 text-accent-icon" />
-                        <span>Copy All</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDownloadRecentBatch}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-well-border bg-well px-2.5 text-xs font-medium text-foreground hover:border-primary/50 cursor-pointer whitespace-nowrap"
-                      >
-                        <Download className="h-3.5 w-3.5 text-accent-icon" />
-                        <span>.TXT</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveView('keys')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-well-border bg-well px-2.5 text-xs font-medium text-foreground hover:border-primary/50 cursor-pointer whitespace-nowrap"
-                      >
-                        <KeyRound className="h-3.5 w-3.5 text-accent-icon" />
-                        <span>Manage</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Dismiss generated batch preview"
-                        onClick={() => setRecentBatch([])}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-well-border bg-well text-muted hover:text-foreground cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 divide-y divide-border border-t border-border">
-                    {recentBatch.slice(0, 10).map((item) => {
-                      const isCopied = copiedKeyId === item.id;
-                      return (
-                        <div
-                          key={item.id}
-                          className="flex items-center justify-between gap-2.5 py-2.5"
-                        >
-                          <span
-                            title={item.key}
-                            className="min-w-0 truncate font-mono text-[13.5px] font-medium text-foreground"
-                          >
-                            {item.key}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void copyToClipboard(item.key, item.key);
-                              setCopiedKeyId(item.id);
-                              setTimeout(() => setCopiedKeyId(null), 1500);
-                            }}
-                            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-well-border bg-well px-2.5 text-xs font-medium text-foreground hover:border-primary/50 cursor-pointer whitespace-nowrap"
-                          >
-                            {isCopied ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5 text-accent-icon" />
-                            )}
-                            <span>{isCopied ? 'Copied' : 'Copy'}</span>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {recentBatch.length > 10 && (
-                    <div className="mt-2 text-center">
-                      <Button
-                        tone="ghost"
-                        className="min-h-8 text-xs"
-                        onClick={() => setActiveView('keys')}
-                      >
-                        View all {recentBatch.length} generated keys in Manage Keys
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
             </Surface>
           )}
 
@@ -751,6 +647,16 @@ export default function App() {
           onSelectView={setActiveView}
           onExportAll={handleExportAllKeys}
           onClose={() => setDrawerOpen(false)}
+        />
+
+        {/* Glassmorphism Generated Keys Dialog */}
+        <GeneratedKeysModal
+          open={keysModalOpen}
+          keys={recentBatch}
+          onCopyText={(txt, lbl) => void copyToClipboard(txt, lbl)}
+          onDownloadTxt={handleDownloadRecentBatch}
+          onManageKeys={() => setActiveView('keys')}
+          onClose={() => setKeysModalOpen(false)}
         />
       </div>
     </MotionConfig>
