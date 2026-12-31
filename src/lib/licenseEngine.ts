@@ -1,13 +1,4 @@
-import type {
-  ActivityLogItem,
-  LicenseKeyRecord,
-  PlatformState,
-  ProductOption,
-  ThemeId,
-  ValidityOption,
-} from '../types/license';
-
-export const STORAGE_KEY = 'license_premium_platform_v1';
+import type { ProductOption, ThemeId, ValidityOption } from '../types/license';
 
 export const THEME_OPTIONS: {
   id: ThemeId;
@@ -151,21 +142,31 @@ export const VALIDITY_OPTIONS: ValidityOption[] = [
   },
 ];
 
-const usdFormatter = new Intl.NumberFormat('en-US', {
+const creditFormatter = new Intl.NumberFormat('en-US');
+
+/** Wallet amounts and prices are shown in credits, never in dollars. */
+export function formatCredits(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  return `${creditFormatter.format(safe)} ${
+    Math.abs(safe) === 1 ? 'credit' : 'credits'
+  }`;
+}
+
+const inrFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',
-  currency: 'USD',
+  currency: 'INR',
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
-export function formatUsdFromCents(cents: number): string {
-  const safeCents = Number.isFinite(cents) ? Math.round(cents) : 0;
-  return usdFormatter.format(safeCents / 100);
+export function formatInrFromPaise(paise: number): string {
+  const safePaise = Number.isFinite(paise) ? Math.round(paise) : 0;
+  return inrFormatter.format(safePaise / 100);
 }
 
 /**
  * Computes unit cost in integer cents for a product + validity tier.
- * Known test case: Drip Android ApkMod (multiplier 100) + 1 Days (baseCents 100) => 100 cents ($1.00).
+ * Known test case: Drip Android ApkMod (multiplier 100) + 1 Days (baseCents 100) => 100 credits.
  * Invariant: computeBatchTotalCents(product, validity, q) === computeUnitPriceCents(product, validity) * q for integer q >= 1.
  */
 export function computeUnitPriceCents(
@@ -189,200 +190,12 @@ export function formatValidityDropdownLabel(
   validity: ValidityOption
 ): string {
   const unitCents = computeUnitPriceCents(product, validity);
-  return `${validity.daysLabel} - ${formatUsdFromCents(unitCents)}`;
+  return `${validity.daysLabel} - ${formatCredits(unitCents)}`;
 }
 
 export function clampQuantity(value: number): number {
   if (!Number.isFinite(value) || Number.isNaN(value)) return 1;
   return Math.min(100, Math.max(1, Math.floor(value)));
-}
-
-const KEY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-
-function randomChars(length: number): string {
-  const bytes = new Uint8Array(length);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  let out = '';
-  for (let i = 0; i < length; i++) {
-    out += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length];
-  }
-  return out;
-}
-
-export function generateLicenseKeyString(
-  product: ProductOption,
-  validity: ValidityOption
-): string {
-  return [
-    product.prefix,
-    validity.durationCode,
-    randomChars(4),
-    randomChars(4),
-    randomChars(4),
-  ].join('-');
-}
-
-export function createBatchRecords(
-  product: ProductOption,
-  validity: ValidityOption,
-  quantity: number
-): LicenseKeyRecord[] {
-  const safeQty = clampQuantity(quantity);
-  const unitCents = computeUnitPriceCents(product, validity);
-  const nowIso = new Date().toISOString();
-  const seen = new Set<string>();
-  const records: LicenseKeyRecord[] = [];
-
-  for (let i = 0; i < safeQty; i++) {
-    let keyStr = generateLicenseKeyString(product, validity);
-    while (seen.has(keyStr)) {
-      keyStr = generateLicenseKeyString(product, validity);
-    }
-    seen.add(keyStr);
-    records.push({
-      id: `lic_${Date.now()}_${i}_${randomChars(5)}`,
-      key: keyStr,
-      productId: product.id,
-      productName: product.name,
-      validityId: validity.id,
-      validityLabel: validity.daysLabel,
-      days: validity.days,
-      costCents: unitCents,
-      status: 'unused',
-      hwid: null,
-      createdAtIso: nowIso,
-      activatedAtIso: null,
-    });
-  }
-
-  return records;
-}
-
-export function buildDefaultState(): PlatformState {
-  const now = Date.now();
-  const d1 = new Date(now - 1000 * 60 * 42).toISOString();
-  const d2 = new Date(now - 1000 * 60 * 195).toISOString();
-  const d3 = new Date(now - 1000 * 60 * 510).toISOString();
-
-  const seededKeys: LicenseKeyRecord[] = [
-    {
-      id: 'seed_1',
-      key: 'DRIP-7D-8K4M-9X2P-W7Q5',
-      productId: 'drip-android-apkmod',
-      productName: 'Drip Android ApkMod',
-      validityId: '7d',
-      validityLabel: '7 Days',
-      days: 7,
-      costCents: 500,
-      status: 'active',
-      hwid: 'AND-98F4-2C19-E7B0',
-      createdAtIso: d1,
-      activatedAtIso: new Date(now - 1000 * 60 * 30).toISOString(),
-    },
-    {
-      id: 'seed_2',
-      key: 'DRIP-1D-3N7V-5L9R-T4H2',
-      productId: 'drip-android-apkmod',
-      productName: 'Drip Android ApkMod',
-      validityId: '1d',
-      validityLabel: '1 Days',
-      days: 1,
-      costCents: 100,
-      status: 'unused',
-      hwid: null,
-      createdAtIso: d2,
-      activatedAtIso: null,
-    },
-    {
-      id: 'seed_3',
-      key: 'FLFF-30D-6P2W-4Q8K-M5J9',
-      productId: 'fluorite-ff-ios',
-      productName: 'Fluorite FF IOS',
-      validityId: '30d',
-      validityLabel: '30 Days',
-      days: 30,
-      costCents: 2250,
-      status: 'active',
-      hwid: 'IOS-UDID-77A3-91D4',
-      createdAtIso: d3,
-      activatedAtIso: new Date(now - 1000 * 60 * 480).toISOString(),
-    },
-  ];
-
-  const seededLogs: ActivityLogItem[] = [
-    {
-      id: 'log_seed_1',
-      action: 'Generated 1 key',
-      detail: 'Drip Android ApkMod · 7 Days',
-      amountCents: -500,
-      timestampIso: d1,
-    },
-    {
-      id: 'log_seed_2',
-      action: 'Generated 1 key',
-      detail: 'Drip Android ApkMod · 1 Days',
-      amountCents: -100,
-      timestampIso: d2,
-    },
-    {
-      id: 'log_seed_3',
-      action: 'Reseller Wallet Funded',
-      detail: 'Platform credit deposit',
-      amountCents: 25000,
-      timestampIso: d3,
-    },
-  ];
-
-  return {
-    version: 1,
-    username: 'InfinityMods',
-    balanceCents: 24400,
-    keys: seededKeys,
-    logs: seededLogs,
-  };
-}
-
-export function loadPlatformState(): PlatformState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return buildDefaultState();
-    const parsed = JSON.parse(raw) as Partial<PlatformState>;
-    if (
-      parsed.version !== 1 ||
-      typeof parsed.balanceCents !== 'number' ||
-      !Array.isArray(parsed.keys) ||
-      !Array.isArray(parsed.logs)
-    ) {
-      return buildDefaultState();
-    }
-    return {
-      version: 1,
-      username:
-        typeof parsed.username === 'string' && parsed.username.trim()
-          ? parsed.username.trim()
-          : 'InfinityMods',
-      balanceCents: parsed.balanceCents,
-      keys: parsed.keys,
-      logs: parsed.logs,
-    };
-  } catch {
-    return buildDefaultState();
-  }
-}
-
-export function savePlatformState(state: PlatformState): boolean {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function formatShortTimestamp(iso: string): string {
