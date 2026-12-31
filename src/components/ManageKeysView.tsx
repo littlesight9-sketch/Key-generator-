@@ -3,16 +3,13 @@ import {
   Check,
   Copy,
   FileSpreadsheet,
-  History,
-  KeyRound,
   RotateCcw,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import type { LicenseKeyRecord, LicenseStatus } from '../types/license';
-import { formatShortTimestamp, formatUsdFromCents } from '../lib/licenseEngine';
-import { OpenBoxGlyph } from './Icons';
+import { formatCredits, formatShortTimestamp } from '../lib/licenseEngine';
 
 interface ManageKeysViewProps {
   keys: LicenseKeyRecord[];
@@ -21,7 +18,11 @@ interface ManageKeysViewProps {
   onRevokeKey: (id: string) => void;
   onDeleteKey: (id: string) => void;
   onBackToGenerator: () => void;
+  isAdmin: boolean;
 }
+
+const rowAction =
+  'inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap';
 
 export function ManageKeysView({
   keys,
@@ -29,11 +30,17 @@ export function ManageKeysView({
   onResetHwid,
   onRevokeKey,
   onDeleteKey,
+  onBackToGenerator,
+  isAdmin,
 }: ManageKeysViewProps) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | LicenseStatus>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [confirming, setConfirming] = useState<{
+    id: string;
+    action: 'revoke' | 'delete';
+  } | null>(null);
 
   const counts = useMemo(
     () => ({
@@ -55,17 +62,23 @@ export function ManageKeysView({
         item.productName.toLowerCase().includes(q) ||
         item.validityLabel.toLowerCase().includes(q) ||
         formatShortTimestamp(item.createdAtIso).toLowerCase().includes(q) ||
-        (item.hwid && item.hwid.toLowerCase().includes(q))
+        Boolean(item.hwid && item.hwid.toLowerCase().includes(q))
       );
     });
   }, [keys, query, statusFilter]);
 
-  const visibleItems = showAll ? filtered : filtered.slice(0, 10);
+  const visibleItems = showAll ? filtered : filtered.slice(0, 8);
+  const hasFilter = query.trim().length > 0 || statusFilter !== 'all';
 
   const handleCopySingle = (record: LicenseKeyRecord) => {
     onCopyText(record.key, record.key);
     setCopiedId(record.id);
     setTimeout(() => setCopiedId(null), 1400);
+  };
+
+  const clearFilters = () => {
+    setQuery('');
+    setStatusFilter('all');
   };
 
   const handleDownloadCsv = () => {
@@ -74,7 +87,7 @@ export function ManageKeysView({
     const header = [
       'Key',
       'Product',
-      'Source',
+      'Price',
       'Days',
       'Status',
       'HWID',
@@ -84,7 +97,7 @@ export function ManageKeysView({
       [
         escapeCsv(k.key),
         escapeCsv(k.productName),
-        escapeCsv(formatUsdFromCents(k.costCents)),
+        escapeCsv(formatCredits(k.costCents)),
         escapeCsv(k.days === null ? 'Lifetime' : `${k.days} Days`),
         escapeCsv(k.status.toUpperCase()),
         escapeCsv(k.hwid ?? ''),
@@ -105,62 +118,69 @@ export function ManageKeysView({
     URL.revokeObjectURL(url);
   };
 
-  const filterTabs: {
-    id: 'all' | LicenseStatus;
-    label: string;
-    count: number;
-  }[] = [
+  const filterTabs: { id: 'all' | LicenseStatus; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: counts.all },
-    { id: 'unused', label: 'Unused', count: counts.unused },
     { id: 'active', label: 'Active', count: counts.active },
+    { id: 'unused', label: 'Unused', count: counts.unused },
     { id: 'revoked', label: 'Revoked', count: counts.revoked },
   ];
 
   return (
-    <section aria-labelledby="manage-keys-heading" className="space-y-4">
-      {/* KEY HISTORY Title Strip matching screenshot */}
-      <div className="card-top-glow rounded-xl bg-surface px-4 py-3 text-center">
-        <div className="flex items-center justify-center gap-2">
-          <History className="h-[17px] w-[17px] shrink-0 text-accent-icon" />
+    <section aria-labelledby="manage-keys-heading" className="space-y-5">
+      {/* Page header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
           <h1
             id="manage-keys-heading"
-            className="text-[15px] font-bold tracking-[0.09em] text-foreground uppercase"
+            className="text-[22px] font-bold tracking-tight text-foreground"
           >
-            KEY HISTORY
+            Manage Keys
           </h1>
+          <p className="mt-0.5 text-[13px] text-muted">
+            Search, copy and control your license keys.
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={handleDownloadCsv}
+          disabled={filtered.length === 0}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border bg-surface-band px-3 text-xs font-semibold text-foreground transition-colors duration-150 hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer whitespace-nowrap"
+        >
+          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
+          <span>Export CSV</span>
+        </button>
       </div>
 
-      {/* Search Bar matching screenshot */}
-      <div className="space-y-2.5">
+      {/* Search + filters */}
+      <div className="space-y-3">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-accent-icon" />
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted" />
           <input
             type="search"
             aria-label="Search keys, products, dates"
-            placeholder="Search keys, products, dates..."
+            enterKeyHint="search"
+            placeholder="Search keys, products, dates…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="min-h-[42px] w-full rounded-xl bg-well pl-10 pr-9 text-[13.5px] text-foreground placeholder:text-muted/65 focus-visible:outline-2 focus-visible:outline-primary"
+            className="min-h-[44px] w-full rounded-xl border border-border/70 bg-well pr-12 pl-10 text-base text-foreground placeholder:text-muted/70 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:text-[13px]"
           />
           {query && (
             <button
               type="button"
               aria-label="Clear search"
               onClick={() => setQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-foreground cursor-pointer"
+              className="absolute top-1/2 right-1 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted transition-colors duration-150 hover:bg-surface-band hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {/* Filter Tabs + Copy All */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div
-            role="tablist"
+            role="group"
             aria-label="Filter keys by status"
-            className="flex flex-wrap items-center gap-4"
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/70 bg-surface-band p-0.5"
           >
             {filterTabs.map((tab) => {
               const active = statusFilter === tab.id;
@@ -168,25 +188,18 @@ export function ManageKeysView({
                 <button
                   key={tab.id}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-pressed={active}
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`relative pb-1 text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'text-foreground font-semibold'
+                      ? 'bg-surface text-foreground shadow-sm'
                       : 'text-muted hover:text-foreground'
                   }`}
                 >
                   <span>{tab.label}</span>
-                  <span className="ml-1 text-[11px] tabular-nums text-muted">
-                    ({tab.count})
+                  <span className="text-[11px] tabular-nums">
+                    {tab.count}
                   </span>
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-primary"
-                    />
-                  )}
                 </button>
               );
             })}
@@ -201,175 +214,223 @@ export function ManageKeysView({
                 `${filtered.length} keys`
               )
             }
-            className="inline-flex min-h-7 items-center gap-1 text-xs font-medium text-muted hover:text-foreground disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer whitespace-nowrap"
           >
-            <Copy className="h-3.5 w-3.5 text-accent-icon" />
-            <span>Copy All</span>
+            <Copy className="h-3.5 w-3.5 shrink-0" />
+            <span>Copy all</span>
           </button>
         </div>
       </div>
 
-      {/* Structured 4-Column Ledger */}
-      <div className="overflow-hidden rounded-xl bg-surface/65">
-        {/* Column Header Bar matching screenshot: KEY | PRODUCT | SRC | DAYS */}
-        <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1.1fr)_58px_46px] items-center gap-2 bg-surface-band px-3.5 py-2.5 text-[11px] font-semibold tracking-[0.07em] text-muted uppercase">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <KeyRound className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
-            <span>KEY</span>
+      {/* Key list */}
+      <div className="overflow-hidden rounded-2xl border border-border/70 bg-surface/55">
+        {keys.length === 0 ? (
+          <div className="px-4 py-10 text-center">
+            <p className="text-sm font-medium text-foreground">No keys yet</p>
+            <p className="mt-1 text-xs text-muted">
+              Keys you generate show up here with their status and device.
+            </p>
+            <button
+              type="button"
+              onClick={onBackToGenerator}
+              className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg border border-border bg-surface-band px-3.5 text-xs font-semibold text-foreground transition-colors duration-150 hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+            >
+              Go to Key Generator
+            </button>
           </div>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <OpenBoxGlyph className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
-            <span>PRODUCT</span>
+        ) : visibleItems.length === 0 ? (
+          <div className="px-4 py-10 text-center">
+            <p className="text-sm font-medium text-foreground">
+              No keys match your filters
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Change the status filter or clear the search to see your keys.
+            </p>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg border border-border bg-surface-band px-3.5 text-xs font-semibold text-foreground transition-colors duration-150 hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+            >
+              Clear filters
+            </button>
           </div>
-          <div className="text-right">SRC</div>
-          <div className="text-right">DAYS</div>
-        </div>
-
-        {/* Table Body */}
-        <div className="divide-y divide-border/50">
-          {visibleItems.length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <p className="text-sm font-medium text-foreground">
-                No license keys found
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                Generate keys in Key Generator or adjust your search filter.
-              </p>
-            </div>
-          ) : (
-            visibleItems.map((record) => {
+        ) : (
+          <div className="divide-y divide-border/60">
+            {visibleItems.map((record) => {
               const isCopied = copiedId === record.id;
-              const shortDays =
-                record.days === null ? 'LT' : `${record.days}D`;
-              const statusColor =
-                record.status === 'active'
-                  ? 'text-emerald-400'
-                  : record.status === 'revoked'
-                  ? 'text-rose-400'
-                  : 'text-subtle';
-
+              const confirmingAction =
+                confirming && confirming.id === record.id ? confirming.action : null;
               return (
-                <div key={record.id} className="px-3.5 py-3 space-y-2.5">
-                  {/* Top Structured 4-Column Row */}
-                  <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1.1fr)_58px_46px] items-start gap-2">
+                <div key={record.id} className="space-y-1.5 px-4 py-3.5">
+                  {/* Key + copy */}
+                  <div className="flex items-start justify-between gap-3">
                     <button
                       type="button"
                       onClick={() => handleCopySingle(record)}
                       title="Click to copy key"
-                      className="min-w-0 text-left font-mono text-[12px] leading-snug font-medium text-foreground break-all hover:text-accent-icon transition-colors cursor-pointer"
+                      className="min-w-0 rounded-sm text-left font-mono text-[13px] leading-snug font-semibold break-all text-foreground transition-colors duration-150 hover:text-accent-icon focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
                     >
                       {record.key}
                     </button>
-
-                    <div className="min-w-0 text-[12.5px] leading-snug font-medium text-foreground/90">
-                      {record.productName}
-                    </div>
-
-                    <div className="text-right text-[12px] font-medium tabular-nums text-muted">
-                      {formatUsdFromCents(record.costCents)}
-                    </div>
-
-                    <div className="text-right text-[12px] font-semibold tabular-nums text-foreground">
-                      {shortDays}
-                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Copy key ${record.key}`}
+                      onClick={() => handleCopySingle(record)}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-well hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
+                    >
+                      {isCopied ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
                   </div>
 
-                  {/* Structured Status + Actions Sub-Row */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-muted">
-                      <span className={`font-semibold capitalize ${statusColor}`}>
-                        ● {record.status}
+                  {/* Product + status */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <p className="min-w-0 text-[12.5px] text-muted">
+                      <span className="font-medium text-foreground/90">
+                        {record.productName}
                       </span>
-                      <span>·</span>
+                      <span> · {record.validityLabel} · </span>
+                      <span className="tabular-nums">
+                        {formatCredits(record.costCents)}
+                      </span>
+                    </p>
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.04em] uppercase ${
+                        record.status === 'active'
+                          ? 'text-emerald-400'
+                          : record.status === 'revoked'
+                          ? 'text-rose-400'
+                          : 'text-muted'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          record.status === 'active'
+                            ? 'bg-emerald-400'
+                            : record.status === 'revoked'
+                            ? 'bg-rose-400'
+                            : 'bg-muted/70'
+                        }`}
+                      />
+                      {record.status}
+                    </span>
+                  </div>
+
+                  {/* Meta + actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-0.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11.5px] text-muted">
                       <span>{formatShortTimestamp(record.createdAtIso)}</span>
                       {record.hwid && (
                         <>
-                          <span>·</span>
-                          <span className="font-mono text-[11px] text-foreground/75">
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-[11px] break-all text-foreground/70">
                             {record.hwid}
                           </span>
                         </>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleCopySingle(record)}
-                        className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-well px-2.5 text-[11.5px] font-medium text-foreground hover:bg-surface-band cursor-pointer whitespace-nowrap"
+                    {confirmingAction ? (
+                      <div
+                        role="group"
+                        aria-label={
+                          confirmingAction === 'delete'
+                            ? 'Confirm key deletion'
+                            : 'Confirm key revocation'
+                        }
+                        className="flex flex-wrap items-center gap-1"
                       >
-                        {isCopied ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-accent-icon" />
+                        <span className="text-[11.5px] font-medium text-foreground">
+                          {confirmingAction === 'delete'
+                            ? 'Delete this key?'
+                            : 'Revoke this key?'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirmingAction === 'delete') onDeleteKey(record.id);
+                            else onRevokeKey(record.id);
+                            setConfirming(null);
+                          }}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-md bg-rose-500/20 px-2 text-[11.5px] font-semibold text-rose-400 transition-colors duration-150 hover:bg-rose-500/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+                        >
+                          {confirmingAction === 'delete' ? 'Delete key' : 'Revoke key'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirming(null)}
+                          className={`${rowAction} text-muted hover:text-foreground`}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 text-[11.5px]">
+                        {record.hwid && record.status !== 'revoked' && (
+                          <button
+                            type="button"
+                            onClick={() => onResetHwid(record.id)}
+                            className={`${rowAction} text-muted hover:text-foreground`}
+                          >
+                            <RotateCcw className="h-3 w-3 shrink-0" />
+                            <span>Reset HWID</span>
+                          </button>
                         )}
-                        <span>{isCopied ? 'Copied' : 'Copy'}</span>
-                      </button>
-
-                      {record.hwid && record.status !== 'revoked' && (
-                        <button
-                          type="button"
-                          onClick={() => onResetHwid(record.id)}
-                          className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-well px-2.5 text-[11.5px] font-medium text-foreground hover:bg-surface-band cursor-pointer whitespace-nowrap"
-                        >
-                          <RotateCcw className="h-3 w-3 text-accent-icon" />
-                          <span>Reset HWID</span>
-                        </button>
-                      )}
-
-                      {record.status !== 'revoked' ? (
-                        <button
-                          type="button"
-                          onClick={() => onRevokeKey(record.id)}
-                          className="inline-flex min-h-[30px] items-center rounded-lg bg-well px-2.5 text-[11.5px] font-medium text-muted hover:text-rose-400 cursor-pointer whitespace-nowrap"
-                        >
-                          Revoke
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteKey(record.id)}
-                          className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-well px-2.5 text-[11.5px] font-medium text-rose-400 hover:bg-rose-500/15 cursor-pointer whitespace-nowrap"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>Delete</span>
-                        </button>
-                      )}
-                    </div>
+                        {isAdmin &&
+                          (record.status !== 'revoked' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirming({ id: record.id, action: 'revoke' })
+                              }
+                              className={`${rowAction} text-muted hover:text-rose-400`}
+                            >
+                              Revoke
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirming({ id: record.id, action: 'delete' })
+                              }
+                              className={`${rowAction} text-rose-400 hover:bg-rose-500/10`}
+                            >
+                              <Trash2 className="h-3 w-3 shrink-0" />
+                              <span>Delete</span>
+                            </button>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </div>
 
-      {filtered.length > 10 && (
-        <div className="text-center">
+      {/* Footer meta */}
+      {filtered.length > 0 && (
+        <div className="flex items-center justify-between gap-3 px-0.5 text-[11.5px] text-muted">
+        <span>
+          Showing {visibleItems.length} of {filtered.length}{' '}
+          {filtered.length === 1 ? 'key' : 'keys'}
+        </span>
+        {filtered.length > 8 && (
           <button
             type="button"
             onClick={() => setShowAll((prev) => !prev)}
-            className="min-h-8 px-3 text-xs font-medium text-muted hover:text-foreground cursor-pointer"
+            className="inline-flex min-h-9 items-center rounded-md px-2 font-medium text-foreground/80 transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
           >
-            {showAll
-              ? 'Show fewer keys'
-              : `Show all ${filtered.length} keys`}
+            {showAll ? 'Show fewer' : `Show all ${filtered.length}`}
           </button>
+        )}
         </div>
       )}
-
-      {/* Centered Glowing DOWNLOAD CSV Button matching screenshot */}
-      <div className="flex justify-center pt-1">
-        <button
-          type="button"
-          onClick={handleDownloadCsv}
-          disabled={filtered.length === 0}
-          className="cta-purple-btn inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-5 text-[12.5px] font-semibold tracking-[0.06em] text-primary-foreground uppercase transition-[transform,filter,box-shadow] duration-150 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          <FileSpreadsheet className="h-4 w-4 shrink-0" />
-          <span>DOWNLOAD CSV</span>
-        </button>
-      </div>
     </section>
   );
 }

@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Copy, Download, KeyRound, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  KeyRound,
+  X,
+} from 'lucide-react';
 import type { LicenseKeyRecord } from '../types/license';
-import { formatUsdFromCents } from '../lib/licenseEngine';
+import { formatCredits } from '../lib/licenseEngine';
 import { BoltGlyph } from './Icons';
 
 interface GeneratedKeysModalProps {
@@ -11,6 +19,9 @@ interface GeneratedKeysModalProps {
   onCopyText: (text: string, label: string) => void;
   onDownloadTxt: () => void;
   onManageKeys: () => void;
+  onActivateNow: (
+    keys: LicenseKeyRecord[]
+  ) => Promise<{ ok: boolean; message: string }>;
   onClose: () => void;
 }
 
@@ -20,16 +31,24 @@ export function GeneratedKeysModal({
   onCopyText,
   onDownloadTxt,
   onManageKeys,
+  onActivateNow,
   onClose,
 }: GeneratedKeysModalProps) {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
+  const [activating, setActivating] = useState(false);
+  const [activationResult, setActivationResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) {
       setCopiedId(null);
       setCopiedAll(false);
+      setActivating(false);
+      setActivationResult(null);
       return;
     }
     closeBtnRef.current?.focus();
@@ -47,6 +66,14 @@ export function GeneratedKeysModal({
     onCopyText(item.key, item.key);
     setCopiedId(item.id);
     setTimeout(() => setCopiedId(null), 1400);
+  };
+
+  const handleActivateNow = async () => {
+    if (activating || keys.length === 0) return;
+    setActivating(true);
+    const result = await onActivateNow(keys);
+    setActivating(false);
+    setActivationResult(result);
   };
 
   const handleCopyAll = () => {
@@ -101,7 +128,7 @@ export function GeneratedKeysModal({
                   <p className="mt-1 truncate text-xs text-muted">
                     {firstItem.productName} · {firstItem.validityLabel} ·{' '}
                     <span className="tabular-nums text-foreground/85 font-medium">
-                      {formatUsdFromCents(totalCostCents)}
+                      {formatCredits(totalCostCents)}
                     </span>
                   </p>
                 )}
@@ -157,40 +184,79 @@ export function GeneratedKeysModal({
             </div>
 
             {/* Actions Footer */}
-            <div className="border-t border-foreground/10 px-4.5 py-3.5 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyAll}
-                className="cta-purple-btn inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-primary-foreground cursor-pointer whitespace-nowrap"
-              >
-                {copiedAll ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                <span>{copiedAll ? 'Copied All' : 'Copy All'}</span>
-              </button>
+            <div className="border-t border-foreground/10 px-4.5 py-3.5 space-y-2.5">
+              {activationResult && (
+                <p
+                  role={activationResult.ok ? 'status' : 'alert'}
+                  className={`flex items-start gap-2 text-[12.5px] ${
+                    activationResult.ok ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {activationResult.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  ) : (
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+                  )}
+                  <span>{activationResult.message}</span>
+                </p>
+              )}
 
-              <button
-                type="button"
-                onClick={onDownloadTxt}
-                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-foreground/[0.08] px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.15] cursor-pointer whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5 text-accent-icon" />
-                <span>.TXT</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleActivateNow()}
+                  disabled={activating || activationResult?.ok === true}
+                  className="cta-purple-btn inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-primary-foreground cursor-pointer whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{activating ? 'Requesting...' : 'Activate Now'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onManageKeys();
-                }}
-                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-foreground/[0.08] px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.15] cursor-pointer whitespace-nowrap"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-accent-icon" />
-                <span>History</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-foreground/[0.08] px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-foreground/[0.15] cursor-pointer whitespace-nowrap"
+                >
+                  <Clock className="h-3.5 w-3.5 text-accent-icon" />
+                  <span>{activationResult ? 'Close' : 'Later'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyAll}
+                  className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.08] px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.15] cursor-pointer whitespace-nowrap"
+                >
+                  {copiedAll ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-accent-icon" />
+                  )}
+                  <span>{copiedAll ? 'Copied All' : 'Copy All'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onDownloadTxt}
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.08] px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.15] cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-accent-icon" />
+                  <span>.TXT</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onManageKeys();
+                  }}
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.08] px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.15] cursor-pointer whitespace-nowrap"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-accent-icon" />
+                  <span>History</span>
+                </button>
+              </div>
             </div>
           </motion.div>
         </div>

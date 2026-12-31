@@ -15,9 +15,25 @@
   --color-primary-deep: #a516e3;
   --color-primary-foreground: #ffffff;
   --color-accent-icon: #be2cff;
-  --font-sans: "Hanken Grotesk", sans-serif;
-  --font-serif: "Playfair Display", Georgia, serif;
+  --color-lp-bg: #0b0d14;
+  --color-lp-surface: #11141c;
+  --color-lp-surface-2: #171b25;
+  --color-lp-surface-3: #1e2230;
+  --color-lp-line: rgba(238, 240, 245, 0.1);
+  --color-lp-line-2: rgba(238, 240, 245, 0.2);
+  --color-lp-text: #eef0f5;
+  --color-lp-text-2: #a8aec0;
+  --color-lp-text-3: #8790a6;
+  --color-lp-accent: #b394f5;
+  --color-lp-accent-hover: #c4a9f7;
+  --color-lp-accent-ink: #14092a;
+  --color-lp-success: #62c98d;
+  --color-lp-warning: #d9a856;
+  --color-lp-danger: #e57a86;
+  --font-sans: "Manrope", sans-serif;
+  --font-serif: Georgia, serif;
   --font-mono: "Geist Mono", monospace;
+  --font-lp: "Geist", "Manrope", sans-serif;
   --text-display: clamp(1.0625rem, 1rem + 0.25vw, 1.15rem);
   --text-display--line-height: 1.2;
   --text-display--font-weight: 700;
@@ -47,6 +63,7 @@ html[data-theme="dark"] {
 html {
   font-synthesis-weight: none;
   font-family: var(--font-sans);
+  scroll-padding-block-start: 96px;
 }
 
 /* Pure OLED Black Monochrome Theme */
@@ -382,6 +399,333 @@ html[data-theme="light"] .card-top-glow {
 .glassy-scroll::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb);
   border-radius: 9999px;
+}
+
+/* ------------------------------ Landing and auth ---------------------- */
+/* Landing and auth use Geist, the companion of the key mono. Dashboard keeps Manrope. */
+@utility font-lp {
+  font-family: var(--font-lp);
+  font-feature-settings: "ss01" 0;
+}
+.font-lp .heading-1,
+.font-lp .heading-2 {
+  letter-spacing: -0.035em;
+}
+.font-lp .heading-3,
+.font-lp .heading-4 {
+  letter-spacing: -0.028em;
+}
+.font-lp .heading-5 {
+  letter-spacing: -0.02em;
+}
+
+/* Ink hero backdrop: one neutral tone shift plus a faint violet lift at the top. */
+.lp-hero-bg {
+  background-color: #0b0d14;
+  background-image:
+    radial-gradient(70% 55% at 50% 0%, rgba(179, 148, 245, 0.1) 0%, rgba(179, 148, 245, 0) 70%),
+    linear-gradient(180deg, #11141d 0%, #0b0d14 70%);
+}
+
+/* A quiet key-desk grid behind the hero. It fades out and gives glass something to blur. */
+.lp-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(238, 240, 245, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(238, 240, 245, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse 78% 68% at 50% 28%, #000 25%, transparent 78%);
+  mask-image: radial-gradient(ellipse 78% 68% at 50% 28%, #000 25%, transparent 78%);
+}
+
+/* Liquid glass: a thin, readable pane. The light follows the pointer through --lp-mx. */
+.lp-glass {
+  position: relative;
+  background: linear-gradient(
+    160deg,
+    rgba(238, 240, 245, 0.1) 0%,
+    rgba(238, 240, 245, 0.045) 48%,
+    rgba(238, 240, 245, 0.065) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(238, 240, 245, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 28px 60px -30px rgba(0, 0, 0, 0.9);
+}
+.lp-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    120% 90% at var(--lp-mx, 50%) 0%,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0) 55%
+  );
+  opacity: 0;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-glass:hover::after {
+  opacity: 1;
+}
+
+/* Glass for the sticky navigation bar. */
+.lp-glass-nav {
+  background-color: rgba(11, 13, 20, 0.7);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(20px) saturate(150%);
+}
+
+/* One light sweep across the primary button on hover. */
+.lp-sheen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.lp-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 32%,
+    rgba(255, 255, 255, 0.38) 50%,
+    transparent 68%
+  );
+  transform: translateX(-130%);
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-sheen:hover::after {
+  transform: translateX(130%);
+}
+
+/* FAQ answer fades up when a question opens. */
+details[open] > .lp-faq-answer {
+  animation: lp-fade-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lp-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Nav link underline grows from the left on hover. */
+.lp-nav-link {
+  position: relative;
+}
+.lp-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
+  height: 1px;
+  background-color: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  opacity: 0.7;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-nav-link:hover::after,
+.lp-nav-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
+.lp-skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 60;
+  transform: translateY(-200%);
+  border-radius: 8px;
+  background-color: var(--color-lp-accent);
+  color: var(--color-lp-accent-ink);
+  padding: 8px 12px;
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 600;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-skip:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.lp-press {
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms ease-out;
+}
+.lp-press:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+/* Type scale from the landing-page-design skill. Snap to Tailwind steps only. */
+@utility heading-1 {
+  font-size: 3.75rem;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+@utility heading-2 {
+  font-size: 3rem;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+@utility heading-3 {
+  font-size: 2.25rem;
+  line-height: 1.1111;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+@utility heading-4 {
+  font-size: 1.875rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+@utility heading-5 {
+  font-size: 1.5rem;
+  line-height: 1.3333;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+@utility heading-6 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+@utility title-1 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 500;
+}
+@utility title-2 {
+  font-size: 1.125rem;
+  line-height: 1.5556;
+  font-weight: 500;
+}
+@utility title-3 {
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 500;
+}
+@utility title-4 {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 500;
+}
+@utility title-5 {
+  font-size: 0.75rem;
+  line-height: 1.3333;
+  font-weight: 500;
+}
+@utility body-1 {
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 600;
+  text-wrap: pretty;
+}
+@utility body-2 {
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+@utility body-3 {
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 400;
+  text-wrap: pretty;
+}
+@utility body-4 {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 600;
+  text-wrap: pretty;
+}
+@utility body-5 {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+@utility body-6 {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 400;
+  text-wrap: pretty;
+}
+@utility button-lg {
+  font-size: 1.125rem;
+  line-height: 1.5556;
+  font-weight: 600;
+}
+@utility button-md {
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 600;
+}
+@utility button-sm {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 600;
+}
+@utility button-xsm {
+  font-size: 0.75rem;
+  line-height: 1.3333;
+  font-weight: 600;
+}
+@utility caption-1 {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 500;
+}
+@utility caption-2 {
+  font-size: 0.875rem;
+  line-height: 1.4286;
+  font-weight: 400;
+}
+@utility caption-3 {
+  font-size: 0.75rem;
+  line-height: 1.3333;
+  font-weight: 600;
+}
+@utility caption-4 {
+  font-size: 0.75rem;
+  line-height: 1.3333;
+  font-weight: 500;
+}
+@utility caption-5 {
+  font-size: 0.75rem;
+  line-height: 1.3333;
+  font-weight: 400;
+}
+@utility ease-lp {
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

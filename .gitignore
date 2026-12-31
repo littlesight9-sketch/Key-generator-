@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Standalone website clone (separate repo)
+/ai-website-cloner/

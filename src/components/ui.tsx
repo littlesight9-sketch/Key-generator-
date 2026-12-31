@@ -31,7 +31,7 @@ export const Button = ({
 }: ComponentProps<'button'> & { tone?: keyof typeof tones }) => (
   <button
     type={type}
-    className={`[:where(&)]:inline-flex [:where(&)]:min-h-11 [:where(&)]:items-center [:where(&)]:justify-center [:where(&)]:gap-2 whitespace-nowrap [:where(&)]:rounded-control [:where(&)]:px-4 [:where(&)]:font-semibold transition-[transform,opacity,filter,border-color,color,background-color] duration-150 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${tones[tone]} ${className}`}
+    className={`[:where(&)]:inline-flex [:where(&)]:min-h-11 [:where(&)]:items-center [:where(&)]:justify-center [:where(&)]:gap-2 whitespace-nowrap [:where(&)]:rounded-control [:where(&)]:px-4 [:where(&)]:font-semibold transition-[transform,opacity,filter,border-color,color,background-color] duration-150 ease-out enabled:active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${tones[tone]} ${className}`}
     {...p}
   />
 );

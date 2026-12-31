@@ -1,4 +1,15 @@
-export type AppView = 'generator' | 'keys' | 'validator' | 'wallet' | 'settings';
+export type AppView =
+  | 'generator'
+  | 'keys'
+  | 'validator'
+  | 'custom'
+  | 'admin'
+  | 'wallet'
+  | 'settings';
+
+export type UserRole = 'user' | 'super_reseller' | 'admin';
+
+export type AuthMode = 'signin' | 'signup';
 
 export type ThemeId =
   | 'dark'
@@ -44,6 +55,19 @@ export interface LicenseKeyRecord {
   activatedAtIso: string | null;
 }
 
+export type ActivationRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ActivationRequest {
+  id: string;
+  keyId: string;
+  key: string;
+  productName: string;
+  validityLabel: string;
+  status: ActivationRequestStatus;
+  requestedAtIso: string;
+  resolvedAtIso: string | null;
+}
+
 export interface ActivityLogItem {
   id: string;
   action: string;
@@ -52,10 +76,60 @@ export interface ActivityLogItem {
   timestampIso: string;
 }
 
+export interface PublicUser {
+  id: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  createdAtIso: string;
+}
+
+export type PaymentStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PaymentRequest {
+  id: string;
+  userId: string;
+  username: string;
+  userEmail: string;
+  amountPaise: number;
+  creditCents: number;
+  txnId: string;
+  proofImage: string;
+  status: PaymentStatus;
+  requestedAtIso: string;
+  resolvedAtIso: string | null;
+}
+
+export interface PaytmInfo {
+  upiId: string;
+  payeeName: string;
+  // Price in INR for 100 wallet credits.
+  inrPer100Credits: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  createdAtIso: string;
+}
+
+export interface AdminOverview {
+  keys: LicenseKeyRecord[];
+  requests: ActivationRequest[];
+  payments: PaymentRequest[];
+  users: AdminUserItem[];
+}
+
 export interface PlatformState {
   version: number;
   username: string;
   balanceCents: number;
   keys: LicenseKeyRecord[];
+  requests: ActivationRequest[];
+  payments: PaymentRequest[];
+  paytm: PaytmInfo;
   logs: ActivityLogItem[];
+  adminOverview?: AdminOverview;
 }

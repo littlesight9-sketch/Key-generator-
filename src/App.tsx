@@ -1,26 +1,52 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { PlusCircle } from 'lucide-react';
 import type {
-  ActivityLogItem,
   AppView,
+  AuthMode,
   LicenseKeyRecord,
   PlatformState,
+  PublicUser,
   ThemeId,
 } from './types/license';
 import {
   PRODUCTS,
   THEME_OPTIONS,
   VALIDITY_OPTIONS,
-  buildDefaultState,
   clampQuantity,
   computeBatchTotalCents,
-  createBatchRecords,
-  formatUsdFromCents,
+  formatCredits,
   formatValidityDropdownLabel,
-  loadPlatformState,
-  savePlatformState,
 } from './lib/licenseEngine';
+import {
+  canAccessView,
+  loadCurrentAuth,
+  signIn,
+  signOut,
+  signUp,
+  updateUsername,
+} from './lib/auth';
+import { ApiError, errorMessage } from './lib/api';
+import {
+  activateKeyByAdmin,
+  approveActivationRequest,
+  approvePayment,
+  deleteKey,
+  fetchPlatformState,
+  generateCustomKeys,
+  generateKeys,
+  rejectActivationRequest,
+  rejectPayment,
+  resetHwid,
+  resetWorkspace,
+  revokeKey,
+  setUserRole,
+  submitActivationKey,
+  submitPayment,
+  updateSettings,
+  type ActivationLookupResult,
+} from './lib/platformApi';
+import { AuthView } from './components/AuthView';
 import { CustomSelect } from './components/CustomSelect';
 import { GeneratedKeysModal } from './components/GeneratedKeysModal';
 import {
@@ -37,20 +63,35 @@ import {
   WandSparklesGlyph,
 } from './components/Icons';
 import { ManageKeysView } from './components/ManageKeysView';
+import { AdminPanelView } from './components/AdminPanelView';
+import { CustomKeysView } from './components/CustomKeysView';
 import { NavigationDrawer } from './components/NavigationDrawer';
-import {
-  KeyValidatorView,
-  SettingsView,
-  WalletView,
-} from './components/SecondaryViews';
+import { SettingsView, WalletView } from './components/SecondaryViews';
+import { VerifyKeyView } from './components/VerifyKeyView';
 import { Field, Surface } from './components/ui';
 
 const THEME_STORAGE_KEY = 'license_premium_theme_v1';
 
+function emptyPlatformState(): PlatformState {
+  return {
+    version: 1,
+    username: '',
+    balanceCents: 0,
+    keys: [],
+    requests: [],
+    payments: [],
+    paytm: { upiId: '', payeeName: '', inrPer100Credits: 83 },
+    logs: [],
+  };
+}
+
 export default function App() {
   const [platform, setPlatform] = useState<PlatformState>(() =>
-    loadPlatformState()
+    emptyPlatformState()
   );
+  const [authReady, setAuthReady] = useState(false);
+  const busyRef = useRef(false);
+
   const [theme, setTheme] = useState<ThemeId>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY) as ThemeId | null;
@@ -62,10 +103,36 @@ export default function App() {
     }
   });
 
+  const [authUser, setAuthUser] = useState<PublicUser | null>(null);
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
+  const isAdmin = authUser?.role === 'admin';
+  const isSuperReseller =
+    authUser?.role === 'super_reseller' || authUser?.role === 'admin';
+
+  const adminOverview = isAdmin ? platform.adminOverview : undefined;
+  const adminKeys = adminOverview
+    ? adminOverview.keys
+    : isAdmin
+    ? platform.keys
+    : [];
+  const adminRequests = adminOverview
+    ? adminOverview.requests
+    : isAdmin
+    ? platform.requests
+    : [];
+  const adminPayments = adminOverview
+    ? adminOverview.payments
+    : isAdmin
+    ? platform.payments
+    : [];
+  const adminUsers = adminOverview ? adminOverview.users : [];
+  const managedKeys =
+    isAdmin && adminOverview ? adminOverview.keys : platform.keys;
+
   const [activeView, setActiveView] = useState<AppView>('generator');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Generator form state (defaults match screenshot: Drip Android ApkMod, 1 Days - $1.00, Quantity 1)
+  // Generator form state (defaults: Drip Android ApkMod, 1 Days - 100 credits, Quantity 1)
   const [selectedProductId, setSelectedProductId] = useState<string>(
     'drip-android-apkmod'
   );
@@ -90,17 +157,116 @@ export default function App() {
     }
   }, [theme]);
 
-  const persistPlatform = (updater: (prev: PlatformState) => PlatformState) => {
-    setPlatform((prev) => {
-      const next = updater(prev);
-      const saved = savePlatformState(next);
-      if (!saved) {
-        setErrorNotice(
-          'Browser storage is unavailable; changes remain active for this session.'
-        );
+  // Ask the server who is signed in. The session is an HttpOnly cookie.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const current = await loadCurrentAuth();
+      if (cancelled) return;
+      if (current?.user) {
+        try {
+          const next = await fetchPlatformState();
+          if (cancelled) return;
+          setPlatform(next);
+          setAuthUser(current.user);
+        } catch {
+          if (!cancelled) setAuthUser(null);
+        }
       }
-      return next;
-    });
+      if (!cancelled) setAuthReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authUser && !canAccessView(authUser.role, activeView)) {
+      setActiveView('generator');
+    }
+  }, [authUser, activeView]);
+
+  const clearSignedInState = () => {
+    setAuthUser(null);
+    setPlatform(emptyPlatformState());
+    setDrawerOpen(false);
+    setKeysModalOpen(false);
+    setRecentBatch([]);
+    setActiveView('generator');
+    setStatusNotice('');
+    setErrorNotice('');
+  };
+
+  const runPlatformAction = async <T extends { state: PlatformState }>(
+    action: () => Promise<T>
+  ): Promise<T | null> => {
+    if (busyRef.current) return null;
+    busyRef.current = true;
+    try {
+      const result = await action();
+      setPlatform(result.state);
+      setErrorNotice('');
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        clearSignedInState();
+        return null;
+      }
+      setErrorNotice(errorMessage(error));
+      return null;
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  const handleSignIn = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    const result = await signIn({ email, password });
+    if (!result.ok || !result.user) {
+      return { ok: false, message: result.message };
+    }
+    try {
+      const next = await fetchPlatformState();
+      setPlatform(next);
+      setAuthUser(result.user);
+      setActiveView('generator');
+      setErrorNotice('');
+      setStatusNotice('');
+      return { ok: true, message: result.message };
+    } catch (error) {
+      void signOut();
+      return { ok: false, message: errorMessage(error) };
+    }
+  };
+
+  const handleSignUp = async (
+    username: string,
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    const result = await signUp({ username, email, password });
+    if (!result.ok || !result.user) {
+      return { ok: false, message: result.message };
+    }
+    try {
+      const next = await fetchPlatformState();
+      setPlatform(next);
+      setAuthUser(result.user);
+      setActiveView('generator');
+      setErrorNotice('');
+      setStatusNotice('');
+      return { ok: true, message: result.message };
+    } catch (error) {
+      void signOut();
+      return { ok: false, message: errorMessage(error) };
+    }
+  };
+
+  const handleSignOut = () => {
+    void signOut();
+    clearSignedInState();
   };
 
   const selectedProduct = useMemo(
@@ -175,7 +341,7 @@ export default function App() {
     setQuantityRaw(String(safe));
   };
 
-  const handleGenerateKeys = (e: React.FormEvent) => {
+  const handleGenerateKeys = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorNotice('');
 
@@ -183,48 +349,24 @@ export default function App() {
     setQuantity(safeQty);
     setQuantityRaw(String(safeQty));
 
-    const totalCost = computeBatchTotalCents(
-      selectedProduct,
-      selectedValidity,
-      safeQty
+    const result = await runPlatformAction(() =>
+      generateKeys({
+        productId: selectedProductId,
+        validityId: selectedValidityId,
+        quantity: safeQty,
+      })
     );
+    if (!result) return;
 
-    if (platform.balanceCents < totalCost) {
-      setErrorNotice(
-        `Insufficient credit (${formatUsdFromCents(
-          platform.balanceCents
-        )} available, ${formatUsdFromCents(totalCost)} required).`
-      );
-      return;
-    }
-
-    const generated = createBatchRecords(
-      selectedProduct,
-      selectedValidity,
-      safeQty
-    );
-
-    const logEntry: ActivityLogItem = {
-      id: `log_${Date.now()}`,
-      action: `Generated ${safeQty} ${safeQty === 1 ? 'key' : 'keys'}`,
-      detail: `${selectedProduct.name} · ${selectedValidity.daysLabel}`,
-      amountCents: -totalCost,
-      timestampIso: new Date().toISOString(),
-    };
-
-    persistPlatform((prev) => ({
-      ...prev,
-      balanceCents: prev.balanceCents - totalCost,
-      keys: [...generated, ...prev.keys],
-      logs: [logEntry, ...prev.logs],
-    }));
+    const generated = result.generated;
+    const totalCost = generated.reduce((sum, item) => sum + item.costCents, 0);
 
     setRecentBatch(generated);
     setKeysModalOpen(true);
     setStatusNotice(
-      `Generated ${safeQty} ${safeQty === 1 ? 'key' : 'keys'} (${formatUsdFromCents(
-        totalCost
-      )})`
+      `Generated ${generated.length} ${
+        generated.length === 1 ? 'key' : 'keys'
+      } (${formatCredits(totalCost)})`
     );
   };
 
@@ -245,8 +387,8 @@ export default function App() {
   };
 
   const handleExportAllKeys = () => {
-    if (platform.keys.length === 0) return;
-    const content = platform.keys
+    if (managedKeys.length === 0) return;
+    const content = managedKeys
       .map(
         (k) =>
           `${k.key} | ${k.productName} | ${k.validityLabel} | ${k.status.toUpperCase()}`
@@ -256,144 +398,296 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `license-premium-all-keys-${platform.keys.length}.txt`;
+    a.download = `license-premium-all-keys-${managedKeys.length}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setStatusNotice(`Exported ${platform.keys.length} keys to .TXT`);
+    setStatusNotice(`Exported ${managedKeys.length} keys to .TXT`);
   };
 
-  const handleResetHwid = (id: string) => {
-    const target = platform.keys.find((k) => k.id === id);
-    if (!target) return;
-    persistPlatform((prev) => ({
-      ...prev,
-      keys: prev.keys.map((k) =>
-        k.id === id
-          ? { ...k, hwid: null, status: 'unused', activatedAtIso: null }
-          : k
-      ),
-      logs: [
-        {
-          id: `log_${Date.now()}`,
-          action: 'HWID Lock Reset',
-          detail: target.key,
-          amountCents: null,
-          timestampIso: new Date().toISOString(),
-        },
-        ...prev.logs,
-      ],
-    }));
-    setStatusNotice(`Reset HWID binding for ${target.key}`);
+  const handleResetHwid = async (id: string): Promise<boolean> => {
+    const target =
+      managedKeys.find((k) => k.id === id) ??
+      platform.keys.find((k) => k.id === id);
+    const result = await runPlatformAction(() => resetHwid(id));
+    if (!result) return false;
+    setStatusNotice(`Reset HWID binding for ${target?.key ?? 'license key'}`);
+    return true;
   };
 
-  const handleBindMockDevice = (id: string) => {
-    const target = platform.keys.find((k) => k.id === id);
-    if (!target) return;
-    const mockHwid = `DEV-${Math.random()
-      .toString(16)
-      .slice(2, 6)
-      .toUpperCase()}-${Math.random()
-      .toString(16)
-      .slice(2, 6)
-      .toUpperCase()}`;
-    persistPlatform((prev) => ({
-      ...prev,
-      keys: prev.keys.map((k) =>
-        k.id === id
-          ? {
-              ...k,
-              status: 'active',
-              hwid: mockHwid,
-              activatedAtIso: new Date().toISOString(),
-            }
-          : k
-      ),
-      logs: [
-        {
-          id: `log_${Date.now()}`,
-          action: 'Device HWID Bound',
-          detail: `${target.key} · ${mockHwid}`,
-          amountCents: null,
-          timestampIso: new Date().toISOString(),
-        },
-        ...prev.logs,
-      ],
-    }));
-    setStatusNotice(`Bound ${target.key} to ${mockHwid}`);
+  const handleSubmitActivation = async (
+    rawKey: string
+  ): Promise<ActivationLookupResult> => {
+    const result = await submitActivationKey(rawKey);
+    if (result.status === 401) {
+      clearSignedInState();
+      return {
+        ...result,
+        ok: false,
+        message: 'Your session expired. Sign in again.',
+      };
+    }
+    if (result.state) setPlatform(result.state);
+    return result;
   };
 
-  const handleRevokeKey = (id: string) => {
-    const target = platform.keys.find((k) => k.id === id);
-    if (!target) return;
-    persistPlatform((prev) => ({
-      ...prev,
-      keys: prev.keys.map((k) =>
-        k.id === id ? { ...k, status: 'revoked' } : k
-      ),
-      logs: [
-        {
-          id: `log_${Date.now()}`,
-          action: 'Revoked License Key',
-          detail: target.key,
-          amountCents: null,
-          timestampIso: new Date().toISOString(),
-        },
-        ...prev.logs,
-      ],
-    }));
-    setStatusNotice(`Revoked ${target.key}`);
+  const handleApproveRequest = async (requestId: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const request = adminRequests.find((r) => r.id === requestId);
+    const result = await runPlatformAction(() =>
+      approveActivationRequest(requestId)
+    );
+    if (result) {
+      setStatusNotice(`Activated ${request?.key ?? 'license key'}`);
+    }
   };
 
-  const handleDeleteKey = (id: string) => {
-    persistPlatform((prev) => ({
-      ...prev,
-      keys: prev.keys.filter((k) => k.id !== id),
-    }));
+  const handleRejectRequest = async (requestId: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const request = adminRequests.find((r) => r.id === requestId);
+    const result = await runPlatformAction(() =>
+      rejectActivationRequest(requestId)
+    );
+    if (result) {
+      setStatusNotice(
+        `Declined activation for ${request?.key ?? 'license key'}`
+      );
+    }
+  };
+
+  const handleActivateKey = async (id: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const target = adminKeys.find((k) => k.id === id);
+    const result = await runPlatformAction(() => activateKeyByAdmin(id));
+    if (result) {
+      setStatusNotice(`Activated ${target?.key ?? 'license key'}`);
+    }
+  };
+
+  const handleRevokeKey = async (id: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const target = managedKeys.find((k) => k.id === id);
+    const result = await runPlatformAction(() => revokeKey(id));
+    if (result) {
+      setStatusNotice(`Revoked ${target?.key ?? 'license key'}`);
+    }
+  };
+
+  const handleDeleteKey = async (id: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const result = await runPlatformAction(() => deleteKey(id));
+    if (!result) return;
     setRecentBatch((prev) => prev.filter((k) => k.id !== id));
     setStatusNotice('Deleted revoked license key');
   };
 
-  const handleAddFunds = (cents: number) => {
-    persistPlatform((prev) => ({
+  const handleGenerateCustomKeys = async (input: {
+    productId: string;
+    validityId: string;
+    keys: string[];
+  }): Promise<LicenseKeyRecord[] | null> => {
+    const result = await runPlatformAction(() => generateCustomKeys(input));
+    if (!result) return null;
+    setRecentBatch(result.generated);
+    setKeysModalOpen(true);
+    setStatusNotice(
+      `Generated ${result.generated.length} custom ${
+        result.generated.length === 1 ? 'key' : 'keys'
+      }`
+    );
+    return result.generated;
+  };
+
+  const handleActivateNow = async (
+    batch: LicenseKeyRecord[]
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (busyRef.current) {
+      return { ok: false, message: 'Wait for the current request to finish.' };
+    }
+    busyRef.current = true;
+    try {
+      let okCount = 0;
+      let lastMessage = '';
+      for (const item of batch) {
+        const result = await submitActivationKey(item.key);
+        if (result.status === 401) {
+          clearSignedInState();
+          return {
+            ok: false,
+            message: 'Your session expired. Sign in again.',
+          };
+        }
+        lastMessage = result.message;
+        if (result.ok) okCount++;
+        if (result.state) setPlatform(result.state);
+      }
+      if (okCount === batch.length) {
+        const message =
+          batch.length === 1
+            ? 'Activation requested. Waiting for admin approval.'
+            : `Activation requested for ${okCount} keys. Waiting for admin approval.`;
+        setErrorNotice('');
+        setStatusNotice(message);
+        return { ok: true, message };
+      }
+      return {
+        ok: false,
+        message: lastMessage || 'Could not request activation. Try again.',
+      };
+    } catch (error) {
+      const message = errorMessage(error);
+      setErrorNotice(message);
+      return { ok: false, message };
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  const handleUpdateSettings = async (input: {
+    upiId: string;
+    payeeName: string;
+    inrPer100Credits: number;
+  }): Promise<boolean> => {
+    const result = await runPlatformAction(() => updateSettings(input));
+    if (result) {
+      setStatusNotice('Platform settings saved');
+      return true;
+    }
+    return false;
+  };
+
+  const handleSubmitPayment = async (input: {
+    txnId: string;
+    amountInr: number;
+    proofImage: string;
+  }): Promise<boolean> => {
+    const result = await runPlatformAction(() => submitPayment(input));
+    if (result) {
+      setStatusNotice('Payment proof sent. Wait for admin approval.');
+      return true;
+    }
+    return false;
+  };
+
+  const handleApprovePayment = async (paymentId: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const target = adminPayments.find((p) => p.id === paymentId);
+    const result = await runPlatformAction(() => approvePayment(paymentId));
+    if (result) {
+      setStatusNotice(
+        `Approved payment from ${target?.username ?? 'user'}`
+      );
+    }
+  };
+
+  const handleRejectPayment = async (paymentId: string) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const target = adminPayments.find((p) => p.id === paymentId);
+    const result = await runPlatformAction(() => rejectPayment(paymentId));
+    if (result) {
+      setStatusNotice(`Rejected payment from ${target?.username ?? 'user'}`);
+    }
+  };
+
+  const handleSetRole = async (
+    userId: string,
+    role: 'user' | 'super_reseller'
+  ) => {
+    if (!isAdmin) {
+      setErrorNotice('Admin access is required for this action.');
+      return;
+    }
+    const target = adminUsers.find((u) => u.id === userId);
+    const result = await runPlatformAction(() => setUserRole(userId, role));
+    if (result) {
+      setStatusNotice(
+        `${target?.username ?? 'User'} is now ${
+          role === 'super_reseller' ? 'a Super Reseller' : 'a User'
+        }`
+      );
+    }
+  };
+
+  const handleUpdateUsername = async (nextName: string) => {
+    if (!authUser) return;
+    const result = await updateUsername(nextName);
+    if (!result.ok || !result.user) {
+      if (result.status === 401) {
+        clearSignedInState();
+        return;
+      }
+      setErrorNotice(result.message);
+      return;
+    }
+    const updatedUser = result.user;
+    setAuthUser(updatedUser);
+    setPlatform((prev) => ({
       ...prev,
-      balanceCents: prev.balanceCents + cents,
-      logs: [
-        {
-          id: `log_${Date.now()}`,
-          action: 'Reseller Credit Added',
-          detail: 'Instant wallet top-up',
-          amountCents: cents,
-          timestampIso: new Date().toISOString(),
-        },
-        ...prev.logs,
-      ],
+      username: updatedUser.username,
     }));
     setErrorNotice('');
-    setStatusNotice(`Added ${formatUsdFromCents(cents)} to reseller balance`);
+    setStatusNotice(`Updated username to ${updatedUser.username}`);
   };
 
-  const handleUpdateUsername = (nextName: string) => {
-    persistPlatform((prev) => ({
-      ...prev,
-      username: nextName,
-    }));
-    setStatusNotice(`Updated username to ${nextName}`);
-  };
-
-  const handleResetPlatform = () => {
-    const fresh = buildDefaultState();
-    savePlatformState(fresh);
-    setPlatform(fresh);
+  const handleResetPlatform = async () => {
+    const result = await runPlatformAction(() => resetWorkspace());
+    if (!result) return;
     setRecentBatch([]);
     setSelectedProductId('drip-android-apkmod');
     setSelectedValidityId(VALIDITY_OPTIONS[0].id);
     setQuantity(1);
     setQuantityRaw('1');
-    setErrorNotice('');
-    setStatusNotice('Platform state reset to initial defaults');
+    setStatusNotice('Workspace data cleared');
   };
+
+  if (!authReady) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="flex min-h-dvh items-center justify-center bg-background px-4 text-sm text-muted">
+          Checking your session…
+        </div>
+      </MotionConfig>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AuthView
+          mode={authMode}
+          onModeChange={setAuthMode}
+          onSignIn={handleSignIn}
+          onSignUp={handleSignUp}
+        />
+      </MotionConfig>
+    );
+  }
+
+  const effectiveView: AppView = canAccessView(authUser.role, activeView)
+    ? activeView
+    : 'generator';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -416,7 +710,7 @@ export default function App() {
                 /
               </span>
               <span className="truncate text-[14px] font-semibold text-foreground">
-                {platform.username}
+                {authUser.username}
               </span>
             </button>
 
@@ -437,10 +731,10 @@ export default function App() {
         {/* Main Content: compact card for Key Generator, clean wider borderless canvas for other tabs */}
         <main
           className={`mx-auto w-full flex-1 px-3.5 pt-4 pb-8 sm:pt-6 ${
-            activeView === 'generator' ? 'max-w-[404px]' : 'max-w-[560px]'
+            effectiveView === 'generator' ? 'max-w-[404px]' : 'max-w-[560px]'
           }`}
         >
-          {activeView === 'generator' && (
+          {effectiveView === 'generator' && (
             <Surface className="relative">
               {/* Bright top highlight edge */}
               <div
@@ -546,7 +840,7 @@ export default function App() {
                   type="submit"
                   title={`Generate ${quantity} ${
                     quantity === 1 ? 'key' : 'keys'
-                  } (${formatUsdFromCents(batchCostCents)})`}
+                  } (${formatCredits(batchCostCents)})`}
                   className="cta-purple-btn mt-0.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[13.5px] font-semibold tracking-[0.08em] text-primary-foreground uppercase transition-[transform,filter,box-shadow] duration-150 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
                 >
                   <BoltGlyph className="h-[15px] w-[15px] shrink-0 text-primary-foreground" />
@@ -561,11 +855,11 @@ export default function App() {
                     <span>{errorNotice}</span>
                     <button
                       type="button"
-                      onClick={() => handleAddFunds(5000)}
+                      onClick={() => setActiveView('wallet')}
                       className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-border bg-well px-2.5 font-semibold text-foreground hover:border-primary/50 cursor-pointer whitespace-nowrap"
                     >
                       <PlusCircle className="h-3.5 w-3.5 text-accent-icon" />
-                      <span>+$50.00 Credit</span>
+                      <span>Add Credit</span>
                     </button>
                   </div>
                 )}
@@ -573,9 +867,10 @@ export default function App() {
             </Surface>
           )}
 
-          {activeView === 'keys' && (
+          {effectiveView === 'keys' && (
             <ManageKeysView
-              keys={platform.keys}
+              keys={managedKeys}
+              isAdmin={isAdmin}
               onCopyText={(txt, lbl) => void copyToClipboard(txt, lbl)}
               onResetHwid={handleResetHwid}
               onRevokeKey={handleRevokeKey}
@@ -584,28 +879,58 @@ export default function App() {
             />
           )}
 
-          {activeView === 'validator' && (
-            <KeyValidatorView
+          {effectiveView === 'validator' && (
+            <VerifyKeyView
               keys={platform.keys}
-              onBindMockDevice={handleBindMockDevice}
+              requests={platform.requests}
+              isAdmin={isAdmin}
+              onSubmitActivation={handleSubmitActivation}
               onResetHwid={handleResetHwid}
               onBackToGenerator={() => setActiveView('generator')}
             />
           )}
 
-          {activeView === 'wallet' && (
-            <WalletView
+          {effectiveView === 'custom' && isSuperReseller && (
+            <CustomKeysView
               balanceCents={platform.balanceCents}
-              keysCount={platform.keys.length}
-              logs={platform.logs}
-              onAddFunds={handleAddFunds}
+              onGenerateCustom={handleGenerateCustomKeys}
               onBackToGenerator={() => setActiveView('generator')}
             />
           )}
 
-          {activeView === 'settings' && (
+          {effectiveView === 'admin' && (
+            <AdminPanelView
+              keys={adminKeys}
+              requests={adminRequests}
+              payments={adminPayments}
+              users={adminUsers}
+              paytm={platform.paytm}
+              onApproveRequest={handleApproveRequest}
+              onRejectRequest={handleRejectRequest}
+              onActivateKey={handleActivateKey}
+              onApprovePayment={(id) => void handleApprovePayment(id)}
+              onRejectPayment={(id) => void handleRejectPayment(id)}
+              onSetRole={(id, role) => void handleSetRole(id, role)}
+              onUpdateSettings={handleUpdateSettings}
+              onBackToGenerator={() => setActiveView('generator')}
+            />
+          )}
+
+          {effectiveView === 'wallet' && (
+            <WalletView
+              balanceCents={platform.balanceCents}
+              keysCount={platform.keys.length}
+              logs={platform.logs}
+              payments={platform.payments}
+              paytm={platform.paytm}
+              onSubmitPayment={handleSubmitPayment}
+              onBackToGenerator={() => setActiveView('generator')}
+            />
+          )}
+
+          {effectiveView === 'settings' && (
             <SettingsView
-              username={platform.username}
+              username={authUser.username}
               activeTheme={theme}
               onUpdateUsername={handleUpdateUsername}
               onSelectTheme={setTheme}
@@ -614,19 +939,27 @@ export default function App() {
             />
           )}
 
-          {/* Live status line when on secondary views */}
-          {activeView !== 'generator' && statusNotice && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="mt-4 text-center text-xs text-subtle"
-            >
-              {statusNotice}
-            </div>
+          {/* Live status and error regions for the non-generator views */}
+          {effectiveView !== 'generator' && (
+            <>
+              <p
+                role="alert"
+                className={errorNotice ? 'mt-4 text-center text-xs text-rose-400' : 'sr-only'}
+              >
+                {errorNotice}
+              </p>
+              <p
+                role="status"
+                aria-live="polite"
+                className={statusNotice ? 'mt-4 text-center text-xs text-subtle' : 'sr-only'}
+              >
+                {statusNotice}
+              </p>
+            </>
           )}
 
           {/* Footer & INFINITY MODS Watermark on Key Generator & Key History */}
-          {(activeView === 'generator' || activeView === 'keys') && (
+          {(effectiveView === 'generator' || effectiveView === 'keys') && (
             <footer className="mt-4 border-t border-border/65 pt-3 text-center">
               <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11.5px] text-muted">
                 <CodeBracketsGlyph className="h-3 w-3.5 shrink-0 text-accent-icon" />
@@ -641,11 +974,24 @@ export default function App() {
         {/* Bottom Navigation Sheet */}
         <NavigationDrawer
           open={drawerOpen}
-          activeView={activeView}
+          activeView={effectiveView}
           balanceCents={platform.balanceCents}
-          totalKeysCount={platform.keys.length}
+          totalKeysCount={managedKeys.length}
+          pendingRequestsCount={
+            (isAdmin ? adminRequests : platform.requests).filter(
+              (r) => r.status === 'pending'
+            ).length
+          }
+          pendingPaymentsCount={
+            adminPayments.filter((p) => p.status === 'pending').length
+          }
+          isAdmin={isAdmin}
+          isSuperReseller={isSuperReseller}
+          userName={authUser.username}
+          userEmail={authUser.email}
           onSelectView={setActiveView}
           onExportAll={handleExportAllKeys}
+          onSignOut={handleSignOut}
           onClose={() => setDrawerOpen(false)}
         />
 
@@ -656,6 +1002,7 @@ export default function App() {
           onCopyText={(txt, lbl) => void copyToClipboard(txt, lbl)}
           onDownloadTxt={handleDownloadRecentBatch}
           onManageKeys={() => setActiveView('keys')}
+          onActivateNow={handleActivateNow}
           onClose={() => setKeysModalOpen(false)}
         />
       </div>
